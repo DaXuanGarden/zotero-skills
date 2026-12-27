@@ -11,10 +11,11 @@ SKILL = ROOT / "zotero-endnote-bridge" / "SKILL.md"
 REQUIRED = [
     "zotero-endnote-bridge",
     "--dry-run",
-    "--apply --apply-sqlite",
+    "--apply --apply-native",
+    "--apply-sqlite",
     "manifest.json",
     "backup",
-    "EndNote must be closed",
+    "Close EndNote",
 ]
 
 

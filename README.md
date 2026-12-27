@@ -39,7 +39,7 @@
 2. 创建 Introduction、Discussion、Methods 等顶层 group set，并在下面创建对应的段落/方法模块组；
 3. 不创建新的 My Groups 层级，不把 Introduction 的编号复用于 Discussion 或 Methods；
 4. 按 assignments 中的 priority 和 role 保留每篇文献在段落内的排序信息；
-5. 只有我明确要求 apply 时，才在关闭 EndNote 并完成备份后写入库；写入后先补全元数据，再同步 cache，最后运行 audit。
+5. 只有我明确要求 apply 时，才在关闭 EndNote 并完成备份后写入库，写入后运行 audit。按单独授权的范围补全元数据后，同步 cache 并再次核验。
 
 canonical RIS：{path/to/references.ris}
 assignments JSON：{path/to/assignments.json}
@@ -55,7 +55,7 @@ python3 zotero-endnote-bridge/scripts/endnote_bridge.py \
   --output-dir endnote-handoff --dry-run
 ```
 
-它支持 `Introduction/Introduction-01`、`Methods/Methods-01` 和 `Discussion/Discussion-01` 这样的两级归档；RIS 本身不携带嵌套 EndNote group set，因此 manifest 始终保留完整层级。macOS EndNote 库写入必须关闭 EndNote，并使用 `--apply --apply-sqlite`；其他平台使用生成的 RIS 手动导入。
+它支持 `Introduction/Introduction-01`、`Methods/Methods-01` 和 `Discussion/Discussion-01` 这样的两级归档。完整层级保存在 manifest 中。macOS 用户应先关闭 EndNote，再使用 `--apply --apply-native` 在后台写入。其他平台使用生成的 RIS 手动导入。
 
 如果已经安装好 skill，并且当前 Codex 会话能看到 Zotero MCP（PubMed MCP 为可选扩展），最省事的用法就是复制上面的两个提示词，替换段落、文件路径和库路径。
 
@@ -88,7 +88,7 @@ python3 zotero-endnote-bridge/scripts/endnote_bridge.py \
 | `zotero-manuscript-thinking` | 0.7.0 | 五道润色质量门、专用叶子 Skill 路由和 `POST_WRITE_AUDIT` 接受条件 |
 | `zotero-literature-learning` | 0.5.0 | writing-first、fidelity-first 的目标期刊语料学习与手稿改进报告；不做格式审查、不修改 Word |
 | `pubmed-literature-search` | 1.0.0 | PubMed 题录检查、related/review 扩展和 RIS |
-| `zotero-endnote-bridge` | 1.0.0 | RIS 交接、章节/段落分组、元数据刷新与库审计 |
+| `zotero-endnote-bridge` | 1.1.1 | 引文交接清单、RIS 校验、原生后台导入、分组与审计 |
 
 推荐的交接顺序是：
 
@@ -214,13 +214,13 @@ python3 scripts/write_endnote_collection_package.py \
 - 需要基于本地 Zotero 库找证据、补引用、核实引文时，用 `zotero-evidence-review`。
 - 需要先收集、筛选、阅读和学习 Zotero 中的目标期刊论文，再以当前研究为中心改进写作时，用 `zotero-literature-learning`；它输出 writing-first、fidelity-first 的 Markdown 报告，不修改 Word。
 - 需要直接检索 PubMed、检查 PMID、找 related/review 文献或导出 PubMed-only RIS 时，用 `pubmed-literature-search`。
-- 需要把已核实 RIS 交接到 macOS EndNote 时，用 `zotero-endnote-bridge`；它要求先 dry-run，再在关闭 EndNote、完成备份后显式 `--apply --apply-sqlite`，最后执行 metadata refresh、cache sync 和 audit。
+- 需要把已核实 RIS 交接到 macOS EndNote 时，用 `zotero-endnote-bridge`。先 dry-run，获授权后关闭 EndNote，使用 `--apply --apply-native` 备份并导入，最后运行 audit。
 - 如果只想聊天查看结果，可明确说 `只在聊天输出` 或 `不要生成文件`；否则证据检索和 PubMed 检索会按各自契约生成报告与 RIS，`zotero-literature-learning` 只生成 Markdown 写作报告及其可选附录，不生成 RIS。
 
 | 项目 | 当前状态 |
 |---|---|
 | Skill | `zotero-evidence-review` / `zotero-literature-learning` / `zotero-manuscript-thinking` / `pubmed-literature-search` / `zotero-endnote-bridge` |
-| 当前版本 | Zotero evidence `4.0.0`；literature learning `0.5.0`（writing-first/fidelity-first）；manuscript-thinking `0.7.0`；PubMed `1.0.0`；EndNote bridge `1.0.0` |
+| 当前版本 | Zotero evidence `4.0.0`；literature learning `0.5.0`（writing-first/fidelity-first）；manuscript-thinking `0.7.0`；PubMed `1.0.0`；EndNote bridge `1.1.1` |
 | 推荐运行环境 | Codex Desktop / Codex CLI |
 | 主要依赖 | Zotero 7+、zotero-mcp、Python 3.10+；PubMed 检索 skill 需要 PubMed MCP（推荐 PancrePal） |
 | 默认安装目标 | Codex 全局 `~/.codex/skills` |

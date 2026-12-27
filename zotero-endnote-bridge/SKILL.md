@@ -6,23 +6,41 @@ compatibility: Codex, OpenCode, ZCode (zcode); macOS EndNote 2020–2025 for lib
 metadata:
   workflow: academic-research
   requires: Python 3.9+
-  optional: macOS EndNote for --apply-sqlite/metadata refresh
-  version: 1.0.0
+  optional: macOS EndNote for --apply-native and metadata refresh
+  version: 1.1.1
 ---
 
 # Zotero–EndNote Bridge Skill
 
 Use this skill after `zotero-evidence-review` has produced a canonical RIS and (when paragraph-aware filing is wanted) an assignment manifest. It creates a deduplicated handoff package, maps references to a two-level EndNote hierarchy, optionally refreshes metadata through PubMed/Crossref, and audits the resulting library.
 
+The stable machine-readable handoff is `citation-handoff.v1` (`references/citation-handoff-schema.md`). Build and validate it before any library operation:
+
+```bash
+python3 scripts/build_citation_handoff.py \
+  --ris references.ris \
+  --assignments assignments.json \
+  --pmid-inspected \
+  --output citation-handoff.json
+python3 scripts/validate_citation_handoff.py citation-handoff.json --ris references.ris
+python3 scripts/ris_lint.py references.ris --fail-on-warnings
+```
+
+PMID is a verified identifier and audit field. It is never used as a Word temporary-citation syntax, and an EndNote Record Number is never a cross-tool primary key.
+
 The bridge deliberately keeps evidence decisions in `zotero-evidence-review`. It does not decide whether a paper supports a claim. It carries the already-reviewed identifiers, paragraph IDs, roles, and priorities into EndNote and preserves an audit trail.
+
+Word is a separate adapter boundary. `word_endnote_analyze.py` is read-only and supports existing EndNote fields, explicit PMID markers, and plain citations. A future writer must analyze first, use an explicit manual mapping for ambiguity, write a separate DOCX, and emit `document-audit.json`.
 
 ## Safe default workflow
 
 1. Run a preflight/dry run. Input RIS files are never changed.
 2. Inspect `manifest.json`, `group-map.csv`, and the per-group RIS files.
-3. For an actual library write, close EndNote, create a full `.enl` + `.Data` backup, and use `--apply --apply-sqlite`. The command refuses unresolved or unassigned records unless the legacy escape hatch `--allow-incomplete-assignments` is explicit. The SQLite adapter is explicitly opt-in because EndNote's private schema can change between releases.
+3. For an authorized macOS library write, close EndNote and use `--apply --apply-native`. The adapter backs up the library, stages a copy, and calls EndNote’s native AppleScript import command with EndNote XML generated from the canonical RIS. Use this background workflow by default. Unresolved assignments block publication unless the explicit legacy override was requested. Use `--apply-sqlite` only for legacy libraries without EndNote-managed sorting tables.
 4. Refresh metadata only after the import has been audited. Metadata refresh defaults to filling empty fields; `--overwrite` is required to replace non-empty values.
-5. Close EndNote after the metadata script finishes, synchronize the saved `sdb.eni` cache back to `.enl`, reopen EndNote, and run the post-import audit with the bridge manifest. A refresh without this cache synchronization is incomplete.
+5. Run the post-import audit with the bridge manifest and source RIS. Verify record identities, section sets, group members, and the saved cache. After an optional metadata refresh, close EndNote and run cache synchronization before repeating the audit.
+
+Metadata refresh is not part of the citation-handoff.v1 apply step and must never run automatically. A future scoped `--manifest` mode must be implemented before metadata refresh is integrated; until then, do not treat a handoff as permission to rewrite unrelated library records.
 
 ```bash
 python3 zotero-endnote-bridge/scripts/endnote_bridge.py \
@@ -36,7 +54,7 @@ python3 zotero-endnote-bridge/scripts/endnote_bridge.py \
   --assignments assignments.json \
   --library "$HOME/Documents/My Library.enl" \
   --output-dir handoff \
-  --apply --apply-sqlite
+  --apply --apply-native
 
 # Close EndNote after metadata refresh, then make the cache-to-main copy explicit.
 python3 zotero-endnote-bridge/scripts/endnote_sync.py \
@@ -46,6 +64,7 @@ python3 zotero-endnote-bridge/scripts/endnote_sync.py \
 python3 zotero-endnote-bridge/scripts/endnote_audit.py \
   --library "$HOME/Documents/My Library.enl" \
   --manifest handoff/manifest.json \
+  --source-ris references.ris \
   --output handoff/endnote-audit.json
 ```
 
@@ -70,11 +89,13 @@ References may be identified by DOI, PMID, Zotero key, or exact title. DOI and P
 
 ## EndNote-specific boundaries
 
-- RIS is the portable interchange format. Nested EndNote group sets are represented in the manifest and, on macOS, can be materialised by the opt-in SQLite adapter.
+- RIS is the portable handoff. The background adapter converts RIS to EndNote XML for reference insertion, then files records into the manifest’s section sets and paragraph groups while the staged library is closed.
+- EndNote shows a short child label inside each section set. For example, `Introduction-01` displays as `Paragraph 1` under `Introduction`, and `Language-English` displays as `English` under `Language`. The manifest and CSV retain the paragraph ID and report the display label in `group_name`.
+- Rerun the background import with the same RIS and assignments to replace legacy labels such as `Introduction / Introduction-01` within their section. The adapter preserves the group UUID and existing reference numbers and refreshes membership from the manifest. The audit checks the displayed name and membership within the parent set.
 - The adapter creates one top-level set for each section and paragraph groups underneath it. It never creates a new `My Groups` set and removes only bridge-created paragraph IDs from the existing `My Groups` membership list. The audit fails if an expected bridge group leaks back into `My Groups`.
-- EndNote must be closed before any SQLite write. The adapter checks the schema, refuses ambiguous identifiers, and makes a timestamped backup before mutation.
+- Start with EndNote closed so the adapter can own the life cycle of the staged library and verify the saved cache. For an import error, inspect the backup, log and preflight report and retry the background adapter. Use Computer Use for import only when the user explicitly requests the UI.
 - EndNote's AppleScript metadata path is separate from the SQLite importer. The script compiles an ASCII-safe AppleScript before execution, because direct Unicode `.applescript` execution is unreliable on some macOS versions.
 - The bridge never deletes references. Existing groups with the same names are updated; unrelated groups are left intact.
-- A successful package build is not evidence that a library write succeeded. Only the JSON audit after reopening EndNote confirms the final state.
+- Report success after checking the published library against the manifest and source RIS. When EndNote is reopened for verification, check that its library and group counts agree with the audit.
 
 See `README.md`, `references/assignment-schema.md`, `references/macos-endnote-api.md`, `references/safety-and-backups.md`, and `references/troubleshooting.md` for the full contract.

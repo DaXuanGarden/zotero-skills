@@ -1,12 +1,7 @@
 # macOS EndNote integration notes
 
-The portable path is RIS package generation. EndNote's AppleScript dictionary exposes `find`, `field`, `set field`, `get records in`, and `set record contents`, but its `import` command is documented around EndNote's own XML interchange in some releases. The bridge therefore does not assume that ordinary RIS can be imported through AppleScript.
+The portable handoff uses RIS. The background importer converts missing references to EndNote RSXML and calls the native script dictionary’s `import ... into` command on a temporary library. EndNote writes the references, identifiers and sort keys. The bridge files the records in the saved cache while EndNote is closed, then publishes the staged database.
 
-For metadata refresh, the bridge generates an ASCII-safe script that uses:
+The application name defaults to `EndNote 2025` and can be set with `--endnote-app`. The command compiles its script with `osacompile` and reads the XML payload as UTF-8. It quits the EndNote instance it started after importing to flush the library cache.
 
-```applescript
-set matches to find "30531917" in field "Accession Number"
-set field "Title" of record (item 1 of matches) to "..."
-```
-
-The application name is configurable with `--endnote-app` and defaults to `EndNote 2025`. The script is compiled with `osacompile` before execution. EndNote should be open for this AppleScript path and closed before the SQLite library adapter path.
+Metadata refresh is a separate operation using `find` and `set field` through the same application API.

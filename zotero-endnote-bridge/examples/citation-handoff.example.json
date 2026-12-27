@@ -1,0 +1,31 @@
+{
+  "schema_version": "citation-handoff.v1",
+  "package_id": "example_20261102",
+  "created_at": "2026-11-02T00:00:00Z",
+  "manuscript_sha256": null,
+  "source_ris_sha256": "example-sha256",
+  "citation_style": "numbered_vancouver",
+  "platform": "ris_only",
+  "sources": [{"name": "example.ris", "sha256": "example-sha256"}],
+  "records": [
+    {
+      "record_id": "doi:10.1000/example",
+      "identifiers": {"doi": "10.1000/example", "pmid": "12345678", "zotero_key": "EXAMPLE1"},
+      "pmid_status": "resolved",
+      "provenance": {"metadata_source": "PubMed details + Zotero", "inspection_route": "pubmed_details", "source_layer": "PubMed external evidence"},
+      "bibliography": {"first_author": "Doe", "year": "2024", "title": "Example paper", "journal": "Journal of Examples"},
+      "claim_ids": ["C01"],
+      "paragraph_ids": ["Introduction-01"],
+      "evidence_role": "direct_support",
+      "priority": "P1",
+      "support_verdict": "supports",
+      "ris_action": "Include",
+      "endnote_record_number": null
+    }
+  ],
+  "placements": [
+    {"sentence_id": "S01", "paragraph_id": "Introduction-01", "claim_ids": ["C01"], "anchor_text": "after the background claim", "record_ids": ["doi:10.1000/example"], "copy_ready_citation": "(Doe et al., 2024)"}
+  ],
+  "warnings": [],
+  "status": "ready"
+}

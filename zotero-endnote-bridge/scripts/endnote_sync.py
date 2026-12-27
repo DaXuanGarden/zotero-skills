@@ -12,13 +12,10 @@ import datetime as dt
 import json
 import shutil
 import sqlite3
-import subprocess
 from pathlib import Path
 
 
-def endnote_running() -> bool:
-    result = subprocess.run(["pgrep", "-alf", "EndNote"], capture_output=True, text=True, check=False)
-    return any("EndNote" in line and "pgrep" not in line for line in result.stdout.splitlines())
+from endnote_bridge import endnote_running
 
 
 def backup(library: Path) -> Path:

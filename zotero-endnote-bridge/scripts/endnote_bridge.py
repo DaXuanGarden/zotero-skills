@@ -24,7 +24,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 from typing import Any, Iterable
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, unescape
 
 
 PRIORITY_RANK = {"P1": 1, "P2": 2, "P3": 3}
@@ -126,6 +126,7 @@ def render_ris(record: dict[str, Any]) -> str:
     lines += ris_line("DO", clean_doi(record.get("DO")))
     lines += ris_line("AN", clean_pmid(record.get("AN")))
     lines += ris_line("UR", record.get("UR"))
+    lines += ris_line("LA", record.get("LA"))
     lines += ris_line("KW", record.get("KW") or [])
     lines += ris_line("N1", record.get("N1"))
     lines.append("ER  -")
@@ -257,7 +258,19 @@ def enrich_assignments(records: list[dict[str, Any]], assignments: list[dict[str
                 warnings.append({"type": "unresolved_assignment" if not matches else "ambiguous_assignment", "section": section, "paragraph_id": paragraph, "reference": ref, "matches": matches})
                 continue
             idx = matches[0]
-            entry = {"section": section, "paragraph_id": paragraph, "paragraph_title": text(row.get("paragraph_title")), "priority": text(ref.get("priority")) or "P2", "role": text(ref.get("role")) or "evidence", "claim_ids": ref.get("claim_ids", []), "note": text(ref.get("note"))}
+            entry = {
+                "section": section,
+                "paragraph_id": paragraph,
+                "paragraph_title": text(row.get("paragraph_title")),
+                "priority": text(ref.get("priority")) or "P2",
+                "role": text(ref.get("role")) or "evidence",
+                "claim_ids": ref.get("claim_ids", []),
+                "sentence_id": text(ref.get("sentence_id") or row.get("sentence_id")),
+                "anchor_text": text(ref.get("anchor_text") or ref.get("insertion_anchor") or row.get("anchor_text") or row.get("insertion_anchor")),
+                "copy_ready_citation": text(ref.get("copy_ready_citation") or row.get("copy_ready_citation")),
+                "support_verdict": text(ref.get("support_verdict") or ref.get("verdict") or row.get("support_verdict")) or "not_provided",
+                "note": text(ref.get("note")),
+            }
             by_idx[idx].append(entry)
     for idx, record in enumerate(records):
         memberships = by_idx[idx]
@@ -286,6 +299,14 @@ def group_key(item: dict[str, Any]) -> tuple[str, str]:
     return item["section"], item["paragraph_id"]
 
 
+def group_name(section: str, paragraph_id: str) -> str:
+    prefix = (re.sub(r"[^A-Za-z0-9]+", "-", section).strip("-") or "Section") + "-"
+    suffix = paragraph_id[len(prefix):] if paragraph_id.casefold().startswith(prefix.casefold()) else paragraph_id
+    if re.fullmatch(r"[0-9]+", suffix):
+        return f"Paragraph {int(suffix)}"
+    return suffix.replace("-", " ").strip() or paragraph_id
+
+
 def write_package(records: list[dict[str, Any]], duplicates: list[dict[str, Any]], warnings: list[dict[str, Any]], output: Path, source_paths: list[Path], assignments_path: Path | None) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
     (output / "groups").mkdir(exist_ok=True)
@@ -300,7 +321,7 @@ def write_package(records: list[dict[str, Any]], duplicates: list[dict[str, Any]
         path = output / "groups" / f"{safe}.ris"
         unique_indices = list(dict.fromkeys(indices))
         path.write_text("".join(render_ris(records[i]) for i in sorted(unique_indices, key=lambda i: (min(PRIORITY_RANK.get(x["priority"], 9) for x in records[i]["_assignments"] if x["section"] == section and x["paragraph_id"] == paragraph), title_of(records[i])))), encoding="utf-8")
-        group_rows.append({"section": section, "paragraph_id": paragraph, "path": str(path.relative_to(output)), "members": len(unique_indices), "record_indices": unique_indices})
+        group_rows.append({"section": section, "paragraph_id": paragraph, "group_name": group_name(section, paragraph), "path": str(path.relative_to(output)), "members": len(unique_indices), "record_indices": unique_indices})
     manifest = {
         "schema_version": "1.0",
         "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -310,22 +331,23 @@ def write_package(records: list[dict[str, Any]], duplicates: list[dict[str, Any]
         "groups": group_rows,
         "duplicates_collapsed": duplicates,
         "warnings": warnings,
-        "write_policy": "package-only unless --apply --apply-sqlite is explicitly requested",
+        "write_policy": "package-only unless --apply and a library adapter are explicitly requested",
     }
     (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     with (output / "group-map.csv").open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["section", "paragraph_id", "path", "members"])
+        columns = ["section", "paragraph_id", "group_name", "path", "members"]
+        writer = csv.DictWriter(handle, fieldnames=columns)
         writer.writeheader()
-        writer.writerows([{k: row[k] for k in ("section", "paragraph_id", "path", "members")} for row in group_rows])
+        writer.writerows({key: row[key] for key in columns} for row in group_rows)
     return manifest
 
 
 def endnote_running() -> bool:
     try:
-        result = subprocess.run(["pgrep", "-alf", "EndNote"], capture_output=True, text=True, check=False)
+        result = subprocess.run(["pgrep", "-x", "-i", r"EndNote( [0-9]{4})?"], capture_output=True, text=True, check=False)
     except FileNotFoundError:
         return False
-    return any("EndNote" in line and "pgrep" not in line for line in result.stdout.splitlines())
+    return result.returncode == 0
 
 
 def backup_library(library: Path) -> Path:
@@ -350,7 +372,7 @@ def member_blob(ids: list[int]) -> bytes:
 def xml_name(blob: bytes | str) -> str:
     raw = blob.encode("utf-8", "replace") if isinstance(blob, str) else (blob or b"")
     match = re.search(br"<name>(.*?)</name>", raw)
-    return match.group(1).decode("utf-8", "replace") if match else ""
+    return unescape(match.group(1).decode("utf-8", "replace")) if match else ""
 
 
 def xml_id(blob: bytes | str) -> str:
@@ -396,7 +418,8 @@ def upsert_section_group_set(connection: sqlite3.Connection, section: str, child
         blob = as_xml_bytes(row[1])
         if b"<groupset" in blob and xml_name(blob) == section:
             gid = xml_id(blob) or str(uuid.uuid4()).upper()
-            updated, _ = groupset_xml(section, child_ids, now)
+            children = list(dict.fromkeys([*xml_member_ids(blob), *child_ids]))
+            updated, _ = groupset_xml(section, children, now)
             # Preserve the existing set UUID so the EndNote UI does not
             # accumulate duplicate Introduction/Methods/Discussion sets.
             updated = re.sub(br"<id>[^<]+</id>", f"<id>{gid}</id>".encode(), updated, count=1)
@@ -496,11 +519,88 @@ def sync_cache(library: Path) -> Path | None:
     return cache_path
 
 
+def write_library_groups(connection: sqlite3.Connection, records: list[dict[str, Any]],
+                         record_ids: dict[int, int], now: int) -> dict[str, Any]:
+    group_members: dict[tuple[str, str], list[int]] = {}
+    for idx, record in enumerate(records):
+        for item in record["_assignments"]:
+            group_members.setdefault(group_key(item), []).append(record_ids[idx])
+    set_children: dict[str, set[str]] = {}
+    for spec, in connection.execute("select value from misc where code=17"):
+        if b"<groupset" in as_xml_bytes(spec):
+            name = xml_name(spec)
+            if name in set_children and any(section == name for section, _ in group_members):
+                raise RuntimeError(f"Multiple EndNote group sets named {name!r}")
+            set_children[name] = set(xml_member_ids(spec))
+
+    existing_groups = connection.execute("select group_id,spec from groups").fetchall()
+    names_by_section: dict[str, set[str]] = {}
+    renamed = []
+    group_ids: dict[tuple[str, str], str] = {}
+    for (section, paragraph), members in sorted(group_members.items()):
+        name = group_name(section, paragraph)
+        section_names = names_by_section.setdefault(section, set())
+        if name.casefold() in section_names:
+            raise RuntimeError(f"Multiple paragraph IDs display as {name!r} under {section!r}")
+        section_names.add(name.casefold())
+        legacy_name = f"{section} / {paragraph}"
+        children = set_children.get(section, set())
+        candidates = [
+            row for row in existing_groups
+            if xml_id(row["spec"]) in children and xml_name(row["spec"]) in {name, legacy_name}
+        ]
+        member_ids = sorted(set(members))
+        if len(candidates) > 1:
+            raise RuntimeError(f"Ambiguous EndNote group {name!r} under {section!r}")
+        if candidates:
+            row = candidates[0]
+            raw_spec = as_xml_bytes(row["spec"])
+            gid = xml_id(raw_spec)
+            if xml_name(raw_spec) == legacy_name:
+                # Keep the UUID and position in the group set while replacing the old label.
+                raw_spec = re.sub(br"<name>.*?</name>", lambda _: f"<name>{escape(name)}</name>".encode(), raw_spec, count=1)
+                renamed.append({"section": section, "from": legacy_name, "to": name})
+            connection.execute("update groups set spec=?,members=? where group_id=?",
+                               (raw_spec, member_blob(member_ids), row["group_id"]))
+        else:
+            spec, gid = group_spec(name, now)
+            connection.execute("insert into groups(recs_stamp,spec,members) values(?,?,?)",
+                               (0, spec, member_blob(member_ids)))
+        group_ids[(section, paragraph)] = gid
+    # Store exactly one section set per section and expose those sets
+    # in EndNote's set list.  Paragraph groups are explicitly removed
+    # from My Groups, so a future import cannot recreate the redundant
+    # My Groups -> paragraph tree that this bridge is designed to avoid.
+    section_set_ids: list[str] = []
+    for section in sorted({key[0] for key in group_members}):
+        children = [group_ids[key] for key in sorted(group_ids) if key[0] == section]
+        set_id, _, _ = upsert_section_group_set(connection, section, children, now)
+        section_set_ids.append(set_id)
+    my_groups_cleaned = remove_from_my_groups(connection, set(group_ids.values()))
+    set_list_updated = add_to_group_set_list(connection, section_set_ids)
+    return {
+        "groups": len(group_members),
+        "renamed_groups": renamed,
+        "group_policy": {
+            "my_groups_created": False,
+            "my_groups_cleaned": my_groups_cleaned,
+            "set_list_updated": set_list_updated,
+            "section_sets": section_set_ids,
+        },
+    }
+
+
 def apply_sqlite(library: Path, records: list[dict[str, Any]], output: Path) -> dict[str, Any]:
     if endnote_running():
         raise RuntimeError("EndNote is running; close it before --apply-sqlite")
     if not library.exists():
         raise FileNotFoundError(library)
+    cache_path = library.with_suffix(".Data") / "sdb" / "sdb.eni"
+    for database in (library, cache_path):
+        if database.exists():
+            with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as source:
+                if source.execute("select 1 from sqlite_master where name = 'refs_ord'").fetchone():
+                    raise RuntimeError("EndNote-managed sorting detected. Use --apply --apply-native for this library.")
     backup = backup_library(library)
     connection = sqlite3.connect(library)
     connection.row_factory = sqlite3.Row
@@ -543,46 +643,19 @@ def apply_sqlite(library: Path, records: list[dict[str, Any]], output: Path) -> 
                 else:
                     values = {column: "" for column in cols}; values.update({"trash_state": 0, "reference_type": 0, "added_to_library": now, "record_last_updated": now})
                     for field in values:
-                        if field in REQUIRED_REF_COLUMNS:
+                        if field in REQUIRED_REF_COLUMNS and field != "trash_state":
                             values[field] = field_value(record, field)
                     query_cols = ",".join(cols)
                     connection.execute(f"insert into refs ({query_cols}) values ({','.join('?' for _ in cols)})", [values.get(column, "") for column in cols])
                     rid = int(connection.execute("select last_insert_rowid()").fetchone()[0]); new_records += 1
                 record_ids[idx] = rid
-            # Build/update paragraph groups without touching unrelated groups.
-            group_members: dict[tuple[str, str], list[int]] = {}
-            for idx, record in enumerate(records):
-                for item in record["_assignments"]:
-                    group_members.setdefault(group_key(item), []).append(record_ids[idx])
-            existing_groups = {xml_name(row["spec"]): int(row["group_id"]) for row in connection.execute("select group_id,spec from groups")}
-            group_ids: dict[tuple[str, str], str] = {}
-            for key, members in sorted(group_members.items()):
-                name = f"{key[0]} / {key[1]}"; member_ids = sorted(set(members))
-                if name in existing_groups:
-                    gid_row = connection.execute("select spec from groups where group_id=?", (existing_groups[name],)).fetchone()
-                    raw_spec = gid_row[0] if gid_row else b""
-                    gid = xml_id(raw_spec) or str(uuid.uuid4()).upper()
-                    connection.execute("update groups set members=? where group_id=?", (member_blob(member_ids), existing_groups[name]))
-                else:
-                    spec, gid = group_spec(name, now); next_id = int(connection.execute("select coalesce(max(group_id),0)+1 from groups").fetchone()[0]); connection.execute("insert into groups(group_id,recs_stamp,spec,members) values(?,?,?,?)", (next_id, 0, spec, member_blob(member_ids)))
-                group_ids[key] = gid
-            # Store exactly one section set per section and expose those sets
-            # in EndNote's set list.  Paragraph groups are explicitly removed
-            # from My Groups, so a future import cannot recreate the redundant
-            # My Groups -> paragraph tree that this bridge is designed to avoid.
-            section_set_ids: list[str] = []
-            for section in sorted({key[0] for key in group_members}):
-                children = [group_ids[key] for key in sorted(group_ids) if key[0] == section]
-                set_id, _, _ = upsert_section_group_set(connection, section, children, now)
-                section_set_ids.append(set_id)
-            my_groups_cleaned = remove_from_my_groups(connection, set(group_ids.values()))
-            set_list_updated = add_to_group_set_list(connection, section_set_ids)
+            group_report = write_library_groups(connection, records, record_ids, now)
         connection.close()
         cache = sync_cache(library)
     except Exception:
         connection.close()
         raise
-    report = {"library": str(library), "backup": str(backup), "new_records": new_records, "matched_records": matched_records, "updated_records": updated_records, "cache_synchronized": str(cache) if cache else None, "groups": len(group_members), "group_policy": {"my_groups_created": False, "my_groups_cleaned": my_groups_cleaned, "set_list_updated": set_list_updated, "section_sets": section_set_ids}}
+    report = {"library": str(library), "backup": str(backup), "new_records": new_records, "matched_records": matched_records, "updated_records": updated_records, "cache_synchronized": str(cache) if cache else None, **group_report}
     (output / "apply-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return report
 
@@ -608,7 +681,10 @@ def main() -> None:
     parser.add_argument("--allow-loose-assignments", action="store_true", help="Allow paragraph IDs without a section prefix; use only for legacy manifests")
     parser.add_argument("--allow-incomplete-assignments", action="store_true", help="Permit unresolved or unassigned records during an explicit legacy apply")
     parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--apply-sqlite", action="store_true", help="Explicitly enable the macOS private-schema adapter")
+    adapter = parser.add_mutually_exclusive_group()
+    adapter.add_argument("--apply-native", action="store_true", help="Import in the background through EndNote's scripting API")
+    adapter.add_argument("--apply-sqlite", action="store_true", help="Use the legacy adapter on compatible libraries without native sorting tables")
+    parser.add_argument("--endnote-app", default="EndNote 2025", help="Application name for --apply-native")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -625,14 +701,21 @@ def main() -> None:
         blocking = [warning for warning in warnings if warning.get("type") in {"unresolved_assignment", "ambiguous_assignment", "unassigned_record"}]
         if blocking and not args.allow_incomplete_assignments:
             raise SystemExit(f"refusing library apply with {len(blocking)} incomplete assignment warning(s); inspect manifest.json or pass --allow-incomplete-assignments for a legacy import")
-        if not args.apply_sqlite:
-            print("Package created; library unchanged. Add --apply-sqlite explicitly to enable the macOS adapter.")
+        if not (args.apply_native or args.apply_sqlite):
+            print("Package created. Add --apply-native to import it into EndNote in the background.")
         elif not args.library:
-            parser.error("--library is required with --apply --apply-sqlite")
+            parser.error("--library is required for a library import")
         else:
-            report = apply_sqlite(args.library.expanduser().resolve(), records, args.output_dir.expanduser().resolve())
+            library = args.library.expanduser().resolve()
+            output = args.output_dir.expanduser().resolve()
+            if args.apply_native:
+                from endnote_native import apply_native
+
+                report = apply_native(library, records, output, args.endnote_app)
+            else:
+                report = apply_sqlite(library, records, output)
             manifest["apply_report"] = report
-            (args.output_dir.expanduser().resolve() / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+            (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
 
 

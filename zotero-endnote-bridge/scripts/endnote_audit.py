@@ -6,10 +6,12 @@ import argparse
 import json
 import re
 import sqlite3
+import struct
 import unicodedata
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import unescape
 
 
 REQUIRED = {"id", "title", "author", "year", "secondary_title", "volume", "number", "pages", "accession_number", "electronic_resource_number", "url", "trash_state"}
@@ -33,7 +35,7 @@ def blob(value: Any) -> bytes:
 
 def xml_name(value: Any) -> str:
     match = re.search(br"<name>(.*?)</name>", blob(value))
-    return match.group(1).decode("utf-8", "replace") if match else ""
+    return unescape(match.group(1).decode("utf-8", "replace")) if match else ""
 
 
 def xml_id(value: Any) -> str:
@@ -46,14 +48,18 @@ def xml_members(value: Any) -> set[str]:
 
 
 def group_policy(connection: sqlite3.Connection, manifest: Path | None) -> dict[str, Any]:
-    groups: dict[str, str] = {}
-    for row in connection.execute("select spec from groups") if connection.execute("select 1 from sqlite_master where type='table' and name='groups'").fetchone() else []:
-        name = xml_name(row[0]); identifier = xml_id(row[0])
-        if name and identifier:
-            groups[name] = identifier
+    groups = {}
+    if connection.execute("select 1 from sqlite_master where type='table' and name='groups'").fetchone():
+        groups = {
+            xml_id(spec): (xml_name(spec), blob(members))
+            for spec, members in connection.execute("select spec,members from groups")
+            if xml_id(spec)
+        }
     my_members: set[str] = set()
+    section_members: dict[str, set[str]] = {}
+    section_ids: dict[str, str] = {}
+    visible_set_ids: set[str] = set()
     misc_exists = connection.execute("select 1 from sqlite_master where type='table' and name='misc'").fetchone()
-    section_sets: set[str] = set()
     if misc_exists:
         row = connection.execute("select value from misc where code=17 and subcode=1").fetchone()
         if row:
@@ -62,17 +68,82 @@ def group_policy(connection: sqlite3.Connection, manifest: Path | None) -> dict[
             if b"<groupset" in blob(row[0]):
                 name = xml_name(row[0])
                 if name:
-                    section_sets.add(name)
-    expected_groups: list[str] = []
-    expected_sections: list[str] = []
-    if manifest and manifest.exists():
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-        expected_groups = sorted({f"{row['section']} / {row['paragraph_id']}" for row in data.get("groups", [])})
-        expected_sections = sorted({row["section"] for row in data.get("groups", [])})
-    missing_groups = [name for name in expected_groups if name not in groups]
-    leaked_groups = [name for name in expected_groups if groups.get(name) in my_members]
-    missing_sets = [name for name in expected_sections if name not in section_sets]
-    return {"expected_groups": expected_groups, "missing_groups": missing_groups, "my_groups_leaks": leaked_groups, "expected_section_sets": expected_sections, "missing_section_sets": missing_sets, "status": "fail" if missing_groups or leaked_groups or missing_sets else "pass"}
+                    section_members[name] = xml_members(row[0])
+                    section_ids[name] = xml_id(row[0])
+        row = connection.execute("select value from misc where code=18 and subcode=0").fetchone()
+        if row:
+            visible_set_ids = {value.decode("utf-8", "replace")
+                               for value in re.findall(br"<set[^>]*>([^<]+)</set>", blob(row[0]))}
+    data = json.loads(manifest.read_text(encoding="utf-8")) if manifest and manifest.exists() else {}
+    expected_sections = sorted({row["section"] for row in data.get("groups", [])})
+    missing_sets = [name for name in expected_sections if name not in section_ids]
+    hidden_sets = [name for name in expected_sections if name in section_ids and section_ids[name] not in visible_set_ids]
+    expected_groups = []
+    missing_groups = []
+    misfiled_groups = []
+    leaked_groups = []
+    ambiguous_groups = []
+    stale_groups = []
+    active_refs = connection.execute(
+        "select id,title,accession_number,electronic_resource_number from refs where trash_state=0"
+    ).fetchall()
+    member_checks = {}
+    for group in data.get("groups", []):
+        section = group["section"]
+        legacy_name = f"{section} / {group['paragraph_id']}"
+        display_name = group.get("group_name") or legacy_name
+        path = f"{section} / {display_name}" if group.get("group_name") else legacy_name
+        expected_groups.append(path)
+        section_group_ids = section_members.get(section, set())
+        named_ids = {group_id for group_id, (name, _) in groups.items() if name == display_name}
+        matching_ids = section_group_ids & named_ids
+        if display_name != legacy_name and any(
+            group_id in section_group_ids and name == legacy_name for group_id, (name, _) in groups.items()
+        ):
+            stale_groups.append(legacy_name)
+        if len(matching_ids) != 1:
+            if not named_ids:
+                missing_groups.append(path)
+            elif not matching_ids:
+                misfiled_groups.append(path)
+            else:
+                ambiguous_groups.append(path)
+            continue
+        group_id = next(iter(matching_ids))
+        if group_id in my_members:
+            leaked_groups.append(path)
+        if "record_indices" not in group:
+            continue
+        raw = groups[group_id][1]
+        valid_blob = len(raw) >= 8 and (len(raw) - 8) % 4 == 0
+        actual = struct.unpack(f"<{(len(raw) - 8) // 4}I", raw[8:]) if valid_blob else ()
+        expected = set()
+        for index in group["record_indices"]:
+            record = data["records"][index]
+            matches = [
+                row[0] for row in active_refs
+                if (record["pmid"] and record["pmid"] == pmid(row[2]))
+                or (record["doi"] and record["doi"] == doi(row[3]))
+                or (not (record["pmid"] or record["doi"]) and clean(record["title"]) == clean(row[1]))
+            ]
+            if len(matches) == 1:
+                expected.add(matches[0])
+        matches = valid_blob and raw[:4] == struct.pack(">I", 2) and (
+            struct.unpack("<I", raw[4:8])[0] == len(actual) == group["members"] == len(expected)
+            and set(actual) == expected
+        )
+        member_checks[path] = {"expected": group["members"], "actual": len(actual), "matches": matches}
+    failed = missing_groups or leaked_groups or missing_sets or misfiled_groups or hidden_sets or ambiguous_groups or stale_groups or any(
+        not check["matches"] for check in member_checks.values()
+    )
+    return {
+        "expected_groups": expected_groups, "missing_groups": missing_groups,
+        "my_groups_leaks": leaked_groups, "expected_section_sets": expected_sections,
+        "missing_section_sets": missing_sets, "misfiled_groups": misfiled_groups,
+        "ambiguous_groups": ambiguous_groups, "stale_groups": stale_groups,
+        "hidden_section_sets": hidden_sets, "member_checks": member_checks,
+        "status": "fail" if failed else "pass",
+    }
 
 
 def audit(library: Path, source_ris: Path | None = None, manifest: Path | None = None) -> dict[str, Any]:
@@ -110,14 +181,13 @@ def audit(library: Path, source_ris: Path | None = None, manifest: Path | None =
         groups = []
         if "groups" in tables:
             for row in connection.execute("select group_id,spec from groups order by group_id"):
-                raw = row[1].decode("utf-8", "replace") if isinstance(row[1], bytes) else str(row[1] or "")
-                match = re.search(r"<name>(.*?)</name>", raw)
-                if match:
-                    groups.append({"group_id": int(row[0]), "name": match.group(1)})
+                name = xml_name(row[1])
+                if name:
+                    groups.append({"group_id": int(row[0]), "name": name})
         report["checks"]["groups"] = groups
         report["checks"]["group_policy"] = group_policy(connection, manifest)
         if report["checks"]["group_policy"]["status"] == "fail":
-            report["errors"].append("expected section/paragraph groups or section sets are missing, or a bridge group is still in My Groups")
+            report["errors"].append("One or more expected groups, memberships, or section sets failed verification")
         if source_ris:
             from endnote_bridge import parse_ris, identity  # type: ignore
             expected = parse_ris(source_ris)
@@ -125,7 +195,7 @@ def audit(library: Path, source_ris: Path | None = None, manifest: Path | None =
             missing_source = [identity(record) for record in expected if (pmid(record.get("AN")), doi(record.get("DO"))) not in library_ids]
             report["checks"]["source_ris_records"] = len(expected)
             report["checks"]["source_ris_missing_from_library"] = missing_source
-            if missing_source: report["warnings"].append("source RIS contains records absent from the library")
+            if missing_source: report["errors"].append("source RIS contains records absent from the library")
     finally:
         connection.close()
     cache = library.with_name(library.stem + ".Data") / "sdb" / "sdb.eni"

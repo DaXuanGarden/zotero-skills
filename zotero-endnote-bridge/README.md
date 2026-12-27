@@ -11,7 +11,18 @@ Zotero evidence review → canonical RIS + assignments
                      → post-import audit
 ```
 
-The package writer is platform independent. The library adapter is tested against the macOS EndNote 2025 SQLite layout and is guarded by schema checks. It is opt-in because EndNote's internal format is private.
+The durable contract between these steps is `citation-handoff.v1`. It keeps canonical IDs, PMID/DOI status, evidence provenance, claim/paragraph assignments, and Word placements together. EndNote Record Numbers are resolution results only and never become permanent identifiers.
+
+The package writer is platform independent. The background importer uses EndNote’s native AppleScript interface and has been tested with EndNote 2025 on macOS. The group writer checks the layout of the saved library cache.
+
+Run the deterministic verification suite from this directory:
+
+```bash
+python3 scripts/verify_handoff.py
+python3 scripts/verify_handoff.py --docx /path/to/manuscript.docx
+```
+
+The optional DOCX path is analyzed read-only and is never rewritten.
 
 ## Install
 
@@ -22,6 +33,19 @@ bash scripts/install-skill.sh --skill zotero-endnote-bridge --target codex --bac
 ```
 
 ## Package and review first
+
+Lint and build the handoff before creating a library package:
+
+```bash
+python3 zotero-endnote-bridge/scripts/ris_lint.py references.ris --fail-on-warnings
+python3 zotero-endnote-bridge/scripts/build_citation_handoff.py \
+  --ris references.ris --assignments assignments.json \
+  --pmid-inspected --output citation-handoff.json
+python3 zotero-endnote-bridge/scripts/validate_citation_handoff.py \
+  citation-handoff.json --ris references.ris
+```
+
+`pmid_status=resolved` requires an inspected PMID source. DOI-only records remain valid with `missing_not_indexed`; unresolved or conflicting records block a ready apply.
 
 ```bash
 python3 zotero-endnote-bridge/scripts/endnote_bridge.py \
@@ -35,9 +59,18 @@ python3 zotero-endnote-bridge/scripts/endnote_bridge.py \
 
 The output contains a deduplicated `master.ris`, per-paragraph RIS files under `groups/`, `manifest.json`, `group-map.csv`, and a machine-readable preflight report. Group names follow `Introduction/Introduction-01`, `Methods/Methods-02`, and `Discussion/Discussion-01`. Priorities and roles are retained in RIS `KW` and `N1` fields.
 
+For Word documents, run the read-only analyzer before any conversion:
+
+```bash
+python3 zotero-endnote-bridge/scripts/word_endnote_analyze.py \
+  manuscript.docx --output document-audit.json
+```
+
+It distinguishes existing EndNote fields from PMID markers and plain citations, reports RecNum/PMID/DOI mappings, and never edits the input DOCX.
+
 ## Apply to a macOS library
 
-Close EndNote first. The explicit `--apply-sqlite` switch is required for a library write:
+Close EndNote first and select the background importer.
 
 ```bash
 python3 zotero-endnote-bridge/scripts/endnote_bridge.py \
@@ -45,10 +78,10 @@ python3 zotero-endnote-bridge/scripts/endnote_bridge.py \
   --assignments assignments.json \
   --library "$HOME/Documents/My EndNote Library.enl" \
   --output-dir endnote-handoff \
-  --apply --apply-sqlite
+  --apply --apply-native
 ```
 
-The command creates a sibling timestamped backup containing both the `.enl` file and `.Data` directory, refuses a running EndNote process, inserts only new records, annotates matched records, and synchronises the EndNote cache. It leaves unrelated records and groups untouched.
+The command backs up the `.enl` and `.Data` pair, imports missing records into a staged copy, and files new and existing records by the assignments. The adapter verifies the staged record identities and publishes the saved cache together with the main library. Pass `--endnote-app` if the installed app has a different name. The older SQLite importer is available for libraries without native sorting tables.
 
 ## Metadata and audit
 
@@ -69,6 +102,8 @@ python3 zotero-endnote-bridge/scripts/endnote_audit.py \
 ```
 
 Metadata refresh uses PubMed for PMID records and Crossref for DOI-only records. It does not overwrite populated fields unless `--overwrite` is supplied. After AppleScript writes, close EndNote and run `endnote_sync.py --apply` before auditing; EndNote 2025 can leave the `.enl` copy stale while the `sdb.eni` cache is current. The audit checks schema, active record count, main/cache agreement, required fields, duplicate DOI/PMID identifiers, section/paragraph group membership, `My Groups` leakage, and optional metadata comparison against a source RIS.
+
+Metadata refresh is a separate explicit operation. The current handoff contract does not authorize a whole-library refresh; use it only with a reviewed scope and do not treat package creation as permission to rewrite unrelated records.
 
 The group policy is deliberate: `Introduction`, `Discussion`, and `Methods` are the visible top-level sets; paragraph or method-module groups live beneath them. New imports do not add another layer under `My Groups`. Introduction uses numbered paragraph IDs; Discussion and Methods use their own named paragraph/module IDs. A normal `--apply` stops if any record lacks a resolvable assignment.
 

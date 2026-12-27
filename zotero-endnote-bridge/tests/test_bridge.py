@@ -48,6 +48,11 @@ def main() -> None:
             raise AssertionError("strict assignment validation must reject a generic Methods paragraph")
         manifest = bridge.write_package(records, duplicates, warnings, out, [fixture / "sample.ris"], fixture / "assignments.json")
         assert len(manifest["groups"]) == 2
+        assert [(group["section"], group["group_name"]) for group in manifest["groups"]] == [
+            ("Discussion", "Paragraph 1"), ("Introduction", "Paragraph 1")
+        ]
+        assert bridge.group_name("Language", "Language-English") == "English"
+        assert bridge.group_name("Methods", "Methods-Bidirectional-MR") == "Bidirectional MR"
         assert (out / "groups" / "Introduction__Introduction-01.ris").exists()
         text = (out / "master.ris").read_text(encoding="utf-8")
         assert "Manuscript group: Introduction/Introduction-01" in text
@@ -55,12 +60,12 @@ def main() -> None:
         library = Path(directory) / "fixture.enl"
         connection = sqlite3.connect(library)
         connection.execute("create table refs (id integer primary key, title text, author text, year text, secondary_title text, volume text, number text, pages text, accession_number text, electronic_resource_number text, url text, trash_state integer, keywords text, research_notes text)")
-        connection.execute("create table groups (group_id integer, spec blob, members blob)")
+        connection.execute("create table groups (group_id integer primary key, recs_stamp integer, spec blob, members blob)")
         connection.execute("create table misc (code integer, subcode integer, value blob, primary key(code, subcode))")
         connection.execute("insert into refs values (1, 'Example', 'Doe, Jane', '2024', 'Journal', '1', '1', '1-2', '12345', '10.1000/example', 'https://doi.org/10.1000/example', 0, '', '')")
         spec_blob, group_id = bridge.group_spec("Introduction / Introduction-01", 1)
         set_blob, set_id = bridge.groupset_xml("Introduction", [group_id], 1)
-        connection.execute("insert into groups values (1, ?, ?)", (spec_blob, bridge.member_blob([1])))
+        connection.execute("insert into groups values (1, 0, ?, ?)", (spec_blob, bridge.member_blob([1])))
         connection.execute("insert into misc values (17, 1, ?)", (b'<groupset version="1"><ids><id>MY</id><name>My Groups</name></ids><members complex="true"></members></groupset>',))
         connection.execute("insert into misc values (17, 100, ?)", (set_blob,))
         connection.execute("insert into misc values (18, 0, ?)", (f'<setlist version="1"><sets><set collapsed="false">{set_id}</set></sets></setlist>'.encode(),))
@@ -76,6 +81,34 @@ def main() -> None:
         report = audit_module.audit(library, manifest=audit_manifest)
         assert report["status"] in {"pass", "warn"} and report["checks"]["active_records"] == 1
         assert report["checks"]["group_policy"]["status"] == "pass"
+
+        connection = sqlite3.connect(library)
+        connection.row_factory = sqlite3.Row
+        other_spec, other_id = bridge.group_spec("Paragraph 1", 2)
+        connection.execute("insert into groups values (2, 0, ?, ?)", (other_spec, bridge.member_blob([])))
+        other_set, _, _ = bridge.upsert_section_group_set(connection, "Methods", [other_id], 2)
+        bridge.add_to_group_set_list(connection, [other_set])
+        assignments = [{"_assignments": [{"section": "Introduction", "paragraph_id": "Introduction-01"}]}]
+        result = bridge.write_library_groups(connection, assignments, {0: 1}, 3)
+        assert result["renamed_groups"] == [
+            {"section": "Introduction", "from": "Introduction / Introduction-01", "to": "Paragraph 1"}
+        ]
+        migrated = connection.execute("select spec,members from groups order by group_id").fetchall()
+        assert len(migrated) == 2
+        assert bridge.xml_name(migrated[0]["spec"]) == "Paragraph 1"
+        assert bridge.xml_id(migrated[0]["spec"]) == group_id
+        assert tuple(migrated[1]) == (other_spec, bridge.member_blob([]))
+        result = bridge.write_library_groups(connection, assignments, {0: 1}, 4)
+        assert not result["renamed_groups"]
+        connection.commit()
+        connection.close()
+        audit_manifest.write_text(json.dumps({
+            "groups": [{"section": "Introduction", "paragraph_id": "Introduction-01",
+                        "group_name": "Paragraph 1", "record_indices": [0], "members": 1}],
+            "records": [{"title": "Example", "pmid": "12345", "doi": "10.1000/example"}],
+        }), encoding="utf-8")
+        policy = audit_module.audit(library, manifest=audit_manifest)["checks"]["group_policy"]
+        assert policy["status"] == "pass" and policy["member_checks"]["Introduction / Paragraph 1"]["matches"]
     print("zotero-endnote-bridge tests passed")
 
 
