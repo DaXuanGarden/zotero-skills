@@ -29,6 +29,7 @@ def main() -> int:
     run([python, str(SCRIPTS / "endnote_bridge.py"), "--self-test"])
     run([python, str(ROOT / "tests" / "test_bridge.py")])
     run([python, str(ROOT / "tests" / "test_handoff.py")])
+    run([python, str(ROOT / "tests" / "test_evidence_html.py")])
     run([python, str(ROOT / "tests" / "test_word_endnote_analyze.py")])
     run([python, str(SCRIPTS / "word_endnote_analyze.py"), "--self-test"])
     run([python, str(SCRIPTS / "ris_lint.py"), str(FIXTURES / "sample.ris"), "--fail-on-warnings"])

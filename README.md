@@ -88,7 +88,7 @@ python3 zotero-endnote-bridge/scripts/endnote_bridge.py \
 | `zotero-manuscript-thinking` | 0.7.0 | 五道润色质量门、专用叶子 Skill 路由和 `POST_WRITE_AUDIT` 接受条件 |
 | `zotero-literature-learning` | 0.5.0 | writing-first、fidelity-first 的目标期刊语料学习与手稿改进报告；不做格式审查、不修改 Word |
 | `pubmed-literature-search` | 1.0.0 | PubMed 题录检查、related/review 扩展和 RIS |
-| `zotero-endnote-bridge` | 1.1.1 | 引文交接清单、RIS 校验、原生后台导入、分组与审计 |
+| `zotero-endnote-bridge` | 1.2.0 | 引文交接清单、HTML 阅读版、RIS 校验、原生后台导入、分组与审计 |
 
 推荐的交接顺序是：
 
@@ -220,7 +220,7 @@ python3 scripts/write_endnote_collection_package.py \
 | 项目 | 当前状态 |
 |---|---|
 | Skill | `zotero-evidence-review` / `zotero-literature-learning` / `zotero-manuscript-thinking` / `pubmed-literature-search` / `zotero-endnote-bridge` |
-| 当前版本 | Zotero evidence `4.0.0`；literature learning `0.5.0`（writing-first/fidelity-first）；manuscript-thinking `0.7.0`；PubMed `1.0.0`；EndNote bridge `1.1.1` |
+| 当前版本 | Zotero evidence `4.0.0`；literature learning `0.5.0`（writing-first/fidelity-first）；manuscript-thinking `0.7.0`；PubMed `1.0.0`；EndNote bridge `1.2.0` |
 | 推荐运行环境 | Codex Desktop / Codex CLI |
 | 主要依赖 | Zotero 7+、zotero-mcp、Python 3.10+；PubMed 检索 skill 需要 PubMed MCP（推荐 PancrePal） |
 | 默认安装目标 | Codex 全局 `~/.codex/skills` |

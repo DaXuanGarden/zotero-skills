@@ -32,6 +32,19 @@ From the repository root:
 bash scripts/install-skill.sh --skill zotero-endnote-bridge --target codex --backup
 ```
 
+## Browser reading copy
+
+For HTML export, install Pandoc and the Python package `beautifulsoup4`. From the repository root, render the approved Markdown report with the placement file from the same revision.
+
+```bash
+python3 zotero-endnote-bridge/scripts/render_evidence_html.py report.md \
+  --handoff citation-handoff.json --output report.html
+```
+
+Omit `--output` to use the Markdown basename. The HTML embeds its stylesheet, removes navigation and renders source labels as copyable text. Red highlights mark citations and search terms. Teal highlights mark identifiers. Wide tables scroll independently on small screens. Markdown retains the source links.
+
+The renderer recognises common linked, narrative, parenthetical and numbered citations. Supply `--handoff` for exact `copy_ready_citation` strings, group authors and author search terms. Review uncommon citation styles against the insertion sheet. Rendering reads only local report files and works independently of EndNote.
+
 ## Package and review first
 
 Lint and build the handoff before creating a library package:

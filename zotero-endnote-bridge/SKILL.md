@@ -1,13 +1,13 @@
 ---
 name: zotero-endnote-bridge
-description: Safely hand off Zotero evidence-review RIS files and paragraph assignments to macOS EndNote, with deduplication, hierarchical section groups, metadata refresh, backups, and auditable reports.
+description: Render a reviewed citation handoff as readable HTML and transfer verified RIS records and paragraph assignments to macOS EndNote with deduplication, section groups, backups and audits.
 license: MIT
 compatibility: Codex, OpenCode, ZCode (zcode); macOS EndNote 2020–2025 for library writes
 metadata:
   workflow: academic-research
   requires: Python 3.9+
-  optional: macOS EndNote for --apply-native and metadata refresh
-  version: 1.1.1
+  optional: Pandoc and beautifulsoup4 for HTML export, macOS EndNote for --apply-native and metadata refresh
+  version: 1.2.0
 ---
 
 # Zotero–EndNote Bridge Skill
@@ -31,6 +31,20 @@ PMID is a verified identifier and audit field. It is never used as a Word tempor
 The bridge deliberately keeps evidence decisions in `zotero-evidence-review`. It does not decide whether a paper supports a claim. It carries the already-reviewed identifiers, paragraph IDs, roles, and priorities into EndNote and preserves an audit trail.
 
 Word is a separate adapter boundary. `word_endnote_analyze.py` is read-only and supports existing EndNote fields, explicit PMID markers, and plain citations. A future writer must analyze first, use an explicit manual mapping for ambiguity, write a separate DOCX, and emit `document-audit.json`.
+
+## Browser copy of a reviewed report
+
+When delivering or updating a Markdown evidence report with an EndNote handoff, include a standalone HTML copy by default unless the user specifies another format. For a display-only request, use the existing report and matching placements directly. Run from this skill directory with paths to the project files.
+
+```bash
+python3 scripts/render_evidence_html.py report.md --handoff citation-handoff.json
+```
+
+Use the handoff from the same revision, including dated filenames. Omit `--handoff` if no matching file exists. The command renders the Markdown in place to a sibling `.html` file. It runs independently of the library importer. The evidence report and citation decisions belong to `zotero-evidence-review`.
+
+- Keep all navigation in Markdown. Use ordinary headings and Markdown links. Avoid literal HTML anchors and click instructions.
+- In the browser version, show copyable text with zero jump links. Highlight author–year citations and insertion terms in bold deep red, and reference codes, DOI and PMID in bold teal. Apply this across all sections and tables, including plain-text Discussion citations, meta-analyses and split author/year placements.
+- Check the rendered text against the approved manuscript and placements. Verify reference counts, identifiers and multi-source citations. Check that statistics and sample sizes remain ordinary text.
 
 ## Safe default workflow
 

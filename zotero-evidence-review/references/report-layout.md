@@ -15,6 +15,18 @@ This layout is the single author-facing information architecture for paragraph e
 | 7 | Diff / Change Log | What changed from my draft? | Phrase-level changes and reasons |
 | 8 | Audit Appendix | Can I reproduce and audit this package? | Evidence logic, sentence matrix, support ledger, references, search log, metadata QC, exports |
 
+## Browser reading copy
+
+Keep the reviewed Markdown as the source for both the editable report and its HTML reading copy. Use proper Markdown headings and links, with any navigation on a separate line. Keep raw HTML anchors out of the report.
+
+For browser delivery or an EndNote handoff, render the approved report with the companion Bridge utility when available. Run from this skill directory and pass the placement JSON for the same revision if available.
+
+```bash
+python3 ../zotero-endnote-bridge/scripts/render_evidence_html.py report.md --handoff citation-handoff.json
+```
+
+In HTML, show the full manuscript, evidence tables and bibliography as searchable text without jump links. Use bold deep red on pale rose for author–year citations and insertion terms, and bold teal on pale mint for identifiers. Check Methods, meta-analyses and Discussion for plain-text citations, multiple authors and years separated from the author. Preserve the wording, numerical results and citation order. The reader is a presentation step only.
+
 ## Non-duplication rules
 
 - The Claim–Evidence Matrix is the only author-facing explanation of claim-to-citation fit. It must include `主张摘要（中文）` even when the manuscript is English.
